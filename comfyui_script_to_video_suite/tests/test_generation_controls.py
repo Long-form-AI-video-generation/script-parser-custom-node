@@ -16,6 +16,24 @@ def test_generation_folder_builds_all_prefixes():
     )
 
 
+def test_generation_folder_applies_filename_suffix():
+    result = GenerationFolder_S2V().build("identity/run_01", "test")
+
+    assert result == (
+        "identity/run_01",
+        "identity/run_01/seed/seed_test",
+        "identity/run_01/sections/first_test",
+        "identity/run_01/sections/loop_test",
+        "identity/run_01/final/video_test",
+    )
+
+
+@pytest.mark.parametrize("suffix", ["nested/test", "nested\\test", "---"])
+def test_generation_folder_rejects_unsafe_suffixes(suffix):
+    with pytest.raises(ValueError):
+        GenerationFolder_S2V().build("identity/run_01", suffix)
+
+
 @pytest.mark.parametrize("folder", ["", "/absolute", "../escape", "C:\\absolute"])
 def test_generation_folder_rejects_unsafe_paths(folder):
     with pytest.raises(ValueError):

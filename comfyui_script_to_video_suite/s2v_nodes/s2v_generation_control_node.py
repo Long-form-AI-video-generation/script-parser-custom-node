@@ -16,6 +16,14 @@ class GenerationFolder_S2V:
                         "tooltip": "Relative folder under ComfyUI/output. Example: aug_10_run_01",
                     },
                 ),
+                "filename_suffix": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": False,
+                        "tooltip": "Optional suffix for every generated video filename. Example: test",
+                    },
+                ),
             }
         }
 
@@ -52,13 +60,26 @@ class GenerationFolder_S2V:
             raise ValueError("Generation folder must contain at least one valid name.")
         return "/".join(parts)
 
-    def build(self, folder_name):
+    @staticmethod
+    def _clean_suffix(filename_suffix):
+        value = str(filename_suffix or "").strip()
+        if not value:
+            return ""
+        if "/" in value or "\\" in value:
+            raise ValueError("Filename suffix cannot contain path separators.")
+        value = re.sub(r"[^A-Za-z0-9._ -]+", "_", value).strip(" ._-")
+        if not value:
+            raise ValueError("Filename suffix must contain at least one valid character.")
+        return f"_{value}"
+
+    def build(self, folder_name, filename_suffix=""):
         root = self._clean_folder(folder_name)
+        suffix = self._clean_suffix(filename_suffix)
         print(f"Generation output folder: output/{root}/", flush=True)
         return (
             root,
-            f"{root}/seed/seed",
-            f"{root}/sections/first",
-            f"{root}/sections/loop",
-            f"{root}/final/video",
+            f"{root}/seed/seed{suffix}",
+            f"{root}/sections/first{suffix}",
+            f"{root}/sections/loop{suffix}",
+            f"{root}/final/video{suffix}",
         )
