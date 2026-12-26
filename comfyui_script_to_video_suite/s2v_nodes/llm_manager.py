@@ -227,3 +227,28 @@ def query_llm(prompt: str) -> str:
         # return ask_gemini_via_relay(prompt)
         print("🧠 Using Gemini Direct (from .env)...")
         return ask_gemini_via_proxy(prompt)
+
+
+def get_generation_config_fingerprint():
+    """
+    Returns the effective generation configuration for cache identification.
+    Never includes API keys or proxy credentials.
+    """
+    if _active_llm_config:
+        provider = _active_llm_config.get("provider", "OpenAI")
+    else:
+        provider = "OpenAI" if USE_OPENAI else "Gemini"
+
+    models = {
+        "Gemini": "gemini-3.5-flash",
+        "OpenAI": "gpt-4o-mini",
+        "Anthropic": "claude-3-5-sonnet-20241022",
+        "Grok": "grok-3",
+    }
+
+    return (
+        provider,
+        models.get(provider, "unknown"),
+        0.2,
+        4000
+    )

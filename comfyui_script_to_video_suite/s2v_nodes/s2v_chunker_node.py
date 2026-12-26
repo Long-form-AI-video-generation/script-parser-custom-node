@@ -5,7 +5,11 @@ from importlib import metadata
 try:
     import pymupdf as fitz
 except ImportError:
-    import fitz  
+    try:
+        import fitz 
+    except ImportError:
+        fitz = None 
+
 try:
     from docling.document_converter import DocumentConverter
 except ImportError:
@@ -52,6 +56,60 @@ class PDFChunker:
                 "overlap_size": ("INT", {"default": 400, "min": 0, "max": 8000, "step": 50}),
             }
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, pdf_path, chunk_size, overlap_size, **kwargs):
+
+        # 1. Validate file path
+        if not pdf_path or not str(pdf_path).strip():
+            return "PDF Chunker: No file path provided."
+
+        pdf_path = os.path.abspath(os.path.expanduser(str(pdf_path).strip()))
+
+        # 2. Check whether the file exists
+        if not os.path.exists(pdf_path):
+            return f"PDF Chunker: File not found: {pdf_path}"
+
+        # 3. Ensure the path points to a file
+        if not os.path.isfile(pdf_path):
+            return f"PDF Chunker: The provided path is not a file: {pdf_path}"
+
+        # 4. Validate supported file extensions
+        supported_extensions = (".pdf", ".docx", ".txt")
+        ext = os.path.splitext(pdf_path)[1].lower()
+
+        if ext not in supported_extensions:
+            return (
+                f"PDF Chunker: Unsupported file type '{ext}'. "
+                "Supported formats are PDF, DOCX, and TXT."
+            )
+
+        # 5. Check file readability
+        if not os.access(pdf_path, os.R_OK):
+            return f"PDF Chunker: File is not readable: {pdf_path}"
+
+        # 6. Validate chunk size
+        try:
+            chunk_size = int(chunk_size)
+        except (ValueError, TypeError):
+            return "PDF Chunker: Chunk size must be an integer."
+
+        if not 500 <= chunk_size <= 16000:
+            return "PDF Chunker: Chunk size must be between 500 and 16000."
+
+        # 7. Validate overlap size
+        try:
+            overlap_size = int(overlap_size)
+        except (ValueError, TypeError):
+            return "PDF Chunker: Overlap size must be an integer."
+
+        if not 0 <= overlap_size <= 8000:
+            return "PDF Chunker: Overlap size must be between 0 and 8000."
+
+        if overlap_size >= chunk_size:
+            return "PDF Chunker: Overlap size must be smaller than chunk size."
+
+        return True
 
     RETURN_TYPES = ("CHUNKS", "STRING", "INT")
     RETURN_NAMES = ("chunks", "debug_text_output", "chunk_count")
