@@ -57,6 +57,7 @@ class PDFChunker:
             }
         }
 
+    @classmethod
     def VALIDATE_INPUTS(cls, pdf_path, chunk_size, overlap_size, **kwargs):
 
         # 1. Validate file path
