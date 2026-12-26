@@ -3,6 +3,7 @@ import os
 import re
 from .gemini_relay_client import ask_gemini_via_relay
 from . import llm_cache
+from . import llm_manager
 from .s2v_progress_node import announce_to_ui
 
 # One script "page" for panel-density purposes (matches the chunker's default chunk_size).
@@ -79,6 +80,58 @@ def load_prompt_from_file() -> str:
     except Exception as e:
         print(f"S2V Warning: Could not read {filename}. Reason: {e}. Using internal fallback.")
         return DEFAULT_STORYBOARD_PROMPT
+
+def _is_retryable_llm_error(error) -> bool:
+    """Identify temporary LLM failures that are worth retrying."""
+
+    # Check HTTP status codes when available.
+    status_code = getattr(error, "status_code", None)
+
+    if status_code is None:
+        response = getattr(error, "response", None)
+        status_code = getattr(response, "status_code", None)
+
+    if status_code is not None:
+        return status_code in (408, 429) or 500 <= status_code < 600
+
+    # Check exception types without requiring provider-specific imports.
+    error_type = type(error).__name__.lower()
+
+    retryable_types = (
+        "timeout",
+        "connectionerror",
+        "connectionexception",
+        "ratelimit",
+        "apiconnection",
+        "internalserver",
+        "serviceunavailable",
+    )
+
+    if any(name in error_type for name in retryable_types):
+        return True
+
+    # Provider functions often return errors as strings.
+    message = str(error).lower()
+
+    retryable_phrases = (
+        "429",
+        "rate limit",
+        "rate_limit",
+        "too many requests",
+        "timeout",
+        "timed out",
+        "connection error",
+        "connection reset",
+        "temporarily unavailable",
+        "service unavailable",
+        "internal server error",
+        "server error",
+        "502",
+        "503",
+        "504",
+    )
+
+    return any(phrase in message for phrase in retryable_phrases)
 
 class StoryboardGenerator:
     """
@@ -254,9 +307,22 @@ class StoryboardGenerator:
         if bible_text is None:
             bible_text = kwargs.get("character_bible_text", "")
         bible_text = (bible_text or "").strip()
-        cached = llm_cache.load("storyboard", STORYBOARD_CACHE_VERSION, master_prompt, shots_per_page, bible_text, *chunks)
+        generation_config = llm_manager.get_generation_config_fingerprint()
+        cached = llm_cache.load(
+            "storyboard", 
+            STORYBOARD_CACHE_VERSION, 
+            generation_config,
+            master_prompt, 
+            shots_per_page, 
+            bible_text, 
+            *chunks
+        )
         if cached is not None:
-            print("♻️ Storyboard loaded from disk cache (same script + prompt). Delete the llm_cache folder or set S2V_DISABLE_LLM_CACHE=1 to regenerate.")
+            print(
+                "♻️ Storyboard loaded from disk cache "
+                "(same script, prompt, and LLM configuration). "
+                "Delete the llm_cache folder or set S2V_DISABLE_LLM_CACHE=1 to regenerate."
+            )
             return (cached,)
 
         cast_sheet = ""
@@ -347,17 +413,51 @@ class StoryboardGenerator:
                 f"{budget_instruction}{prior_shot_context}\n\n{chunk_content}"
             )
             
+            import time
+
             response_text = ""
             max_retries = 3
+            retry_delay = 2
+
             for attempt in range(max_retries):
-                response_text = ask_gemini_via_relay(full_prompt)
-                if not response_text.startswith("Error:"):
+                try:
+                    response_text = ask_gemini_via_relay(full_prompt)
+
+                    if not isinstance(response_text, str) or not response_text.strip():
+                        response_text = "Error: LLM returned empty or invalid response."
+                        retryable = True
+                    else:
+                        if not response_text.startswith("Error:"):
+                            break
+
+                        retryable = _is_retryable_llm_error(response_text)
+
+                except Exception as e:
+                    response_text = f"Error: {type(e).__name__}: {e}"
+                    retryable = _is_retryable_llm_error(e)
+
+                if not retryable:
+                    print(
+                        f"Permanent LLM failure on chunk {i+1}. "
+                        "Skipping further retries."
+                    )
                     break
-                import time
-                time.sleep(2)
+
+                if attempt < max_retries - 1:
+                    wait_time = retry_delay * (2 ** attempt)
+
+                    print(
+                        f"Temporary LLM failure on chunk {i+1}. "
+                        f"Retrying in {wait_time} seconds "
+                        f"(attempt {attempt + 2}/{max_retries})."
+                    )
+
+                    time.sleep(wait_time)
 
             if response_text.startswith("Error:"):
-                raise RuntimeError(f" FATAL ERROR on chunk {i+1}: {response_text}")
+                raise RuntimeError(
+                    f"FATAL ERROR on chunk {i+1}: {response_text}"
+                )
             
             all_responses.append(response_text)
             response_panels = self._split_unique_panels(response_text)
@@ -372,5 +472,14 @@ class StoryboardGenerator:
 
         final_count = len(re.findall(r'PANEL\s+\d+', final_storyboard, re.IGNORECASE))
         print(f"Storyboard generation complete. Total panels: {final_count}")
-        llm_cache.save("storyboard", final_storyboard, STORYBOARD_CACHE_VERSION, master_prompt, shots_per_page, bible_text, *chunks)
+        llm_cache.save(
+            "storyboard",
+            final_storyboard, 
+            STORYBOARD_CACHE_VERSION,
+            generation_config,
+            master_prompt,
+            shots_per_page,
+            bible_text,
+            *chunks
+        )
         return (final_storyboard,)
